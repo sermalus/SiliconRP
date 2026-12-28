@@ -1,13 +1,13 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ZipName = 'UNIVERSAL_RP_CORE.zip'
-$ZipUrlBase = 'https://raw.githubusercontent.com/sermalus/boreas-rp/main/UNIVERSAL_RP_CORE.zip'
+$ZipName = 'SILICON_RP.zip'
+$ZipUrlBase = 'https://github.com/sermalus/SiliconRP/releases/latest/download/SILICON_RP.zip'
 
 Write-Host ''
 Write-Host '==================================================' -ForegroundColor Green
-Write-Host '  UNIVERSAL RP CORE // INSTALLER' -ForegroundColor Green
+Write-Host '  SILICON RP // PINE RIDGE ROAD 1994 INSTALLER' -ForegroundColor Green
 Write-Host '==================================================' -ForegroundColor Green
 
 function Test-GModDir($dir) {
@@ -58,7 +58,7 @@ function Find-GModDir {
     return $null
 }
 
-$GModDir = if ($env:URP_GMOD_DIR) { $env:URP_GMOD_DIR } else { Find-GModDir }
+$GModDir = if ($env:SRP_GMOD_DIR) { $env:SRP_GMOD_DIR } elseif ($env:URP_GMOD_DIR) { $env:URP_GMOD_DIR } else { Find-GModDir }
 while (-not (Test-GModDir $GModDir)) {
     Write-Host "[!] Could not find Garry's Mod folder automatically." -ForegroundColor Yellow
     $inputPath = Read-Host 'Enter path to garrysmod folder (e.g. D:\SteamLibrary\steamapps\common\GarrysMod\garrysmod)'
@@ -72,18 +72,21 @@ while (-not (Test-GModDir $GModDir)) {
 
 Write-Host "[1/4] Found GMod folder: $GModDir" -ForegroundColor Cyan
 
-$TmpRoot = Join-Path $env:TEMP ('urp_install_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$TmpRoot = Join-Path $env:TEMP ('srp_install_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $TmpZip  = Join-Path $TmpRoot $ZipName
 $TmpExt  = Join-Path $TmpRoot 'extract'
 New-Item -ItemType Directory -Force -Path $TmpExt | Out-Null
 
 try {
-    $ts = [int][double]::Parse((Get-Date -UFormat %s))
-    $ZipUrl = "$ZipUrlBase`?v=$ts"
-    Write-Host "[2/4] Downloading $ZipName..." -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $ZipUrl -OutFile $TmpZip -UseBasicParsing
-
-    Write-Host '[3/4] Installing universal_rp_core addon...' -ForegroundColor Cyan
+    $localZip = if ($PSScriptRoot) { Join-Path $PSScriptRoot $ZipName }
+    if ($localZip -and (Test-Path -LiteralPath $localZip -PathType Leaf)) {
+        Write-Host "[2/4] Using $localZip" -ForegroundColor Cyan
+        Copy-Item -LiteralPath $localZip -Destination $TmpZip
+    } else {
+        Write-Host "[2/4] Downloading $ZipName..." -ForegroundColor Cyan
+        Invoke-WebRequest -Uri $ZipUrlBase -OutFile $TmpZip -UseBasicParsing
+    }
+    Write-Host '[3/4] Installing Silicon RP addon...' -ForegroundColor Cyan
     Expand-Archive -Path $TmpZip -DestinationPath $TmpExt -Force
 
     $SrcAddon = Join-Path $TmpExt 'universal_rp_core'
@@ -92,26 +95,70 @@ try {
         throw 'Archive is missing universal_rp_core\lua\autorun\sh_urp_config.lua'
     }
 
+    $park = Join-Path $TmpExt 'summerpark_atmosphere'
+    $parkLua = Join-Path $park 'lua\autorun\summerpark.lua'
+    $mapFile = Join-Path $TmpExt 'maps\gm_summerpark.bsp'
+    if (!(Test-Path -LiteralPath $mapFile)) {
+        $mapFile = Join-Path $TmpExt 'universal_rp_core\maps\gm_summerpark.bsp'
+    }
+    $installedMap = Join-Path $GModDir 'maps\gm_summerpark.bsp'
+    if (!(Test-Path -LiteralPath $parkLua) -or !(Test-Path -LiteralPath $mapFile) -or
+        !(Test-Path -LiteralPath (Join-Path $SrcAddon 'materials\silicon\onair\tv_day5_eas_0.vtf'))) {
+        throw 'Incomplete build. Use the new SILICON_RP.zip next to this installer.'
+    }
     $AddonsDir = Join-Path $GModDir 'addons'
     New-Item -ItemType Directory -Force -Path $AddonsDir | Out-Null
 
-    $DstAddon = Join-Path $AddonsDir 'universal_rp_core'
-    if (Test-Path $DstAddon) {
-        Remove-Item -Path $DstAddon -Recurse -Force
+    $DstAddon = Join-Path $AddonsDir 'silicon_rp'
+    $legacy1 = Join-Path $AddonsDir 'universal_rp_core'
+    $legacy2 = Join-Path $AddonsDir 'polar_night_rp'
+    $backup = Join-Path $GModDir ('addons_disabled\silicon_' + [guid]::NewGuid().ToString('N'))
+    $root = (Resolve-Path -LiteralPath $AddonsDir).Path
+    $dstPark = Join-Path $AddonsDir 'summerpark_atmosphere'
+    $previous = @($legacy1, $legacy2, $DstAddon, $dstPark) | Where-Object { Test-Path -LiteralPath $_ }
+    foreach ($path in $previous) {
+        $item = Get-Item -LiteralPath $path
+        $required = if ($path -eq $dstPark) { 'lua\autorun\summerpark.lua' } else { 'lua\autorun\sh_urp_config.lua' }
+        if (!$item.PSIsContainer -or $item.Parent.FullName -ne $root -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            !(Test-Path -LiteralPath (Join-Path $path $required))) {
+            throw "Unexpected addon path: $path"
+        }
     }
-    Copy-Item -Path $SrcAddon -Destination $DstAddon -Recurse -Force
-
+    if ($previous) {
+        New-Item -ItemType Directory -Path $backup -Force | Out-Null
+        foreach ($path in $previous) { Move-Item -LiteralPath $path -Destination $backup }
+        Write-Host "Previous version saved in $backup"
+    }
+    Copy-Item -LiteralPath $SrcAddon -Destination $DstAddon -Recurse
+    Copy-Item -LiteralPath $park -Destination $dstPark -Recurse
+    New-Item -ItemType Directory -Force -Path (Join-Path $GModDir 'maps') | Out-Null
+    if (Test-Path -LiteralPath $installedMap) {
+        if ((Get-FileHash -LiteralPath $installedMap).Hash -ne (Get-FileHash -LiteralPath $mapFile).Hash) {
+            New-Item -ItemType Directory -Force -Path $backup | Out-Null
+            Copy-Item -LiteralPath $installedMap -Destination $backup
+            Write-Host "Previous map saved in $backup"
+            Copy-Item -LiteralPath $mapFile -Destination $installedMap -Force
+        }
+    } else {
+        Copy-Item -LiteralPath $mapFile -Destination $installedMap
+    }
+    Write-Host 'Installed SummerPark 5.0 and the circuit bridge.'
     $srcCount = (Get-ChildItem -Path $SrcAddon -Recurse -File).Count
     $dstCount = (Get-ChildItem -Path $DstAddon -Recurse -File).Count
     if ($srcCount -ne $dstCount) {
         throw "File count mismatch after copy: expected $srcCount, got $dstCount"
     }
 
-    Write-Host "[4/4] Done! Installed $dstCount files to addons\universal_rp_core." -ForegroundColor Green
+    Write-Host "[4/4] Done! Installed $dstCount files to addons\silicon_rp." -ForegroundColor Green
 }
 finally {
-    if (Test-Path $TmpRoot) {
-        Remove-Item -Path $TmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $TmpRoot) {
+        $scratch = Get-Item -LiteralPath $TmpRoot
+        $safeParent = (Resolve-Path -LiteralPath $env:TEMP).Path
+        if ($scratch.Parent.FullName -eq $safeParent -and $scratch.Name -match '^srp_install_[0-9a-f]{8}$' -and
+            !($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -122,12 +169,23 @@ if (Test-Path $ConflictAddon) {
     Write-Host '    Move or remove addons\boreas_rp_core before hosting to avoid HUD/radio/voice conflicts.' -ForegroundColor Yellow
 }
 
+if (-not $env:SILICON_SKIP_UI) {
+    Write-Host ''
+    Write-Host '[5/5] Installing SiliconUI engine...' -ForegroundColor Cyan
+    try {
+        $uiScript = Invoke-RestMethod -Uri 'https://raw.githubusercontent.com/sermalus/SiliconUI/main/installers/install.ps1' -UseBasicParsing
+        & ([scriptblock]::Create($uiScript))
+    } catch {
+        Write-Warning "SiliconUI install failed: $_"
+    }
+}
+
 Write-Host ''
 Write-Host '==================================================' -ForegroundColor Green
 Write-Host '  INSTALLATION COMPLETE!' -ForegroundColor Green
 Write-Host '==================================================' -ForegroundColor Green
-Write-Host "1. In Steam: Garry's Mod -> Properties -> Betas -> select x86-64."
-Write-Host '2. Make sure you are subscribed to map gm_vacant_industry and required Workshop addons.'
+Write-Host '1. Make sure Garry''s Mod is up to date in Steam.'
+Write-Host '2. Mount the required Workshop dependencies. Use gm_summerpark.'
 Write-Host "3. Restart Garry's Mod."
-Write-Host '4. Start a Peer-to-Peer Sandbox server on gm_vacant_industry (press F4 in-game to open GM panel).'
+Write-Host '4. Start a P2P server (F4 opens Silicon GM panel, !setup gives map setup tool).'
 Write-Host ''
