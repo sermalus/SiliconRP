@@ -84,7 +84,15 @@ try {
         Copy-Item -LiteralPath $localZip -Destination $TmpZip
     } else {
         Write-Host "[2/4] Downloading $ZipName..." -ForegroundColor Cyan
-        Invoke-WebRequest -Uri $ZipUrlBase -OutFile $TmpZip -UseBasicParsing
+        $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+        if ($curl) {
+            & $curl.Source -fSL --retry 3 --retry-delay 2 -o $TmpZip $ZipUrlBase
+            if ($LASTEXITCODE -ne 0) {
+                throw "Download failed (curl exit $LASTEXITCODE)"
+            }
+        } else {
+            Invoke-WebRequest -Uri $ZipUrlBase -OutFile $TmpZip -UseBasicParsing
+        }
     }
     Write-Host '[3/4] Installing Silicon RP addon...' -ForegroundColor Cyan
     Expand-Archive -Path $TmpZip -DestinationPath $TmpExt -Force
